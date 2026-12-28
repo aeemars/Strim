@@ -3,10 +3,12 @@ package main
 import (
 	"math/rand"
 	"testing"
+
+	"github.com/aeemars/Strim/internal/config"
 )
 
 func TestSplitBrokers(t *testing.T) {
-	got := splitBrokers(" localhost:9092, kafka:9092 ,, ")
+	got := config.SplitBrokers(" localhost:9092, kafka:9092 ,, ")
 	want := []string{"localhost:9092", "kafka:9092"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
