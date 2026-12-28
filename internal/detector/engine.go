@@ -12,6 +12,7 @@ import (
 	segmentio "github.com/segmentio/kafka-go"
 
 	"github.com/aeemars/Strim/internal/domain"
+	"github.com/aeemars/Strim/internal/telemetry"
 )
 
 type MessagePublisher interface {
@@ -27,16 +28,24 @@ type Engine struct {
 }
 
 func (e *Engine) Process(ctx context.Context, message segmentio.Message) error {
+	start := time.Now()
+	defer func() {
+		telemetry.DefaultMetrics.ObserveLatency(time.Since(start))
+	}()
+
 	var transaction domain.Transaction
 	if err := json.Unmarshal(message.Value, &transaction); err != nil {
+		telemetry.DefaultMetrics.IncErrors()
 		return fmt.Errorf("decode transaction: %w", err)
 	}
 	if err := transaction.Validate(); err != nil {
+		telemetry.DefaultMetrics.IncErrors()
 		return fmt.Errorf("validate transaction: %w", err)
 	}
 
 	result, reasons, severity, err := e.Rules.Evaluate(ctx, transaction)
 	if err != nil {
+		telemetry.DefaultMetrics.IncErrors()
 		return err
 	}
 	decision := RoutedDecision{
@@ -50,10 +59,12 @@ func (e *Engine) Process(ctx context.Context, message segmentio.Message) error {
 	}
 	payload, err := decision.JSON()
 	if err != nil {
+		telemetry.DefaultMetrics.IncErrors()
 		return fmt.Errorf("marshal detector decision: %w", err)
 	}
 	topic := e.ClearedTopic
-	if len(reasons) > 0 {
+	flagged := len(reasons) > 0
+	if flagged {
 		topic = e.FlaggedTopic
 	}
 	err = e.Publisher.WriteMessages(ctx, segmentio.Message{
@@ -67,8 +78,15 @@ func (e *Engine) Process(ctx context.Context, message segmentio.Message) error {
 		Time: time.Now().UTC(),
 	})
 	if err != nil {
+		telemetry.DefaultMetrics.IncErrors()
 		slog.Error("publish detector decision", "topic", topic, "transaction_id", transaction.ID, "error", err)
 		return fmt.Errorf("publish detector decision to %s: %w", topic, err)
+	}
+	telemetry.DefaultMetrics.IncProcessed()
+	if flagged {
+		telemetry.DefaultMetrics.IncFlagged()
+	} else {
+		telemetry.DefaultMetrics.IncCleared()
 	}
 	return nil
 }

@@ -38,7 +38,7 @@ func main() {
 		slog.Error("load config", "error", err)
 		os.Exit(1)
 	}
-	brokers := splitBrokers(cfg.KafkaBrokers)
+	brokers := config.SplitBrokers(cfg.KafkaBrokers)
 	producer, err := strimkafka.NewProducer(brokers, "transactions.raw")
 	if err != nil {
 		slog.Error("create producer", "error", err)
@@ -152,17 +152,6 @@ func normalTransaction(random *rand.Rand) domain.Transaction {
 		IdempotencyKey:       uuid.NewString(),
 		Type:                 domain.TransactionTypeTransfer,
 	}
-}
-
-func splitBrokers(value string) []string {
-	parts := strings.Split(value, ",")
-	brokers := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if broker := strings.TrimSpace(part); broker != "" {
-			brokers = append(brokers, broker)
-		}
-	}
-	return brokers
 }
 
 func closeProducer(producer *strimkafka.Producer) {

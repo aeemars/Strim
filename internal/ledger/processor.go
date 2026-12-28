@@ -15,6 +15,7 @@ import (
 	segmentio "github.com/segmentio/kafka-go"
 
 	"github.com/aeemars/Strim/internal/domain"
+	"github.com/aeemars/Strim/internal/telemetry"
 )
 
 var (
@@ -54,12 +55,19 @@ func NewProcessor(db DB) *Processor {
 }
 
 func (p *Processor) Process(ctx context.Context, message segmentio.Message) error {
+	start := time.Now()
+	defer func() {
+		telemetry.DefaultMetrics.ObserveLatency(time.Since(start))
+	}()
+
 	tx, err := ParseClearedTransaction(message.Value)
 	if err != nil {
+		telemetry.DefaultMetrics.IncErrors()
 		return fmt.Errorf("decode cleared message: %w", err)
 	}
 
-	if err := tx.ValidateAt(tx.Timestamp); err != nil {
+	if err := tx.ValidateFields(); err != nil {
+		telemetry.DefaultMetrics.IncErrors()
 		return fmt.Errorf("validate cleared transaction: %w", err)
 	}
 
@@ -73,10 +81,13 @@ func (p *Processor) Process(ctx context.Context, message segmentio.Message) erro
 	for attempt := 1; attempt <= attempts; attempt++ {
 		lastErr = p.settleTransaction(ctx, tx)
 		if lastErr == nil {
+			telemetry.DefaultMetrics.IncProcessed()
+			telemetry.DefaultMetrics.IncCleared()
 			return nil
 		}
 
 		if errors.Is(lastErr, ErrDuplicateTransaction) {
+			telemetry.DefaultMetrics.IncDuplicates()
 			slog.Info("duplicate transaction acknowledged without mutation",
 				"transaction_id", tx.ID,
 				"idempotency_key", tx.IdempotencyKey)
@@ -96,12 +107,14 @@ func (p *Processor) Process(ctx context.Context, message segmentio.Message) erro
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			telemetry.DefaultMetrics.IncErrors()
 			return ctx.Err()
 		case <-timer.C:
 		}
 		backoff *= 2
 	}
 
+	telemetry.DefaultMetrics.IncErrors()
 	return lastErr
 }
 
@@ -303,12 +316,22 @@ func (p *Processor) executeWithdrawal(ctx context.Context, dbTx pgx.Tx, tx domai
 func lockAccount(ctx context.Context, tx pgx.Tx, identifier string) (Account, error) {
 	var acc Account
 	var accUUID uuid.UUID
-	err := tx.QueryRow(ctx, `
-		SELECT id, account_number, balance_minor, currency, created_at
-		FROM accounts
-		WHERE account_number = $1 OR id::text = $1
-		FOR UPDATE
-	`, identifier).Scan(&accUUID, &acc.AccountNumber, &acc.BalanceMinor, &acc.Currency, &acc.CreatedAt)
+	var err error
+	if parsedID, parseErr := uuid.Parse(identifier); parseErr == nil {
+		err = tx.QueryRow(ctx, `
+			SELECT id, account_number, balance_minor, currency, created_at
+			FROM accounts
+			WHERE id = $1
+			FOR UPDATE
+		`, parsedID).Scan(&accUUID, &acc.AccountNumber, &acc.BalanceMinor, &acc.Currency, &acc.CreatedAt)
+	} else {
+		err = tx.QueryRow(ctx, `
+			SELECT id, account_number, balance_minor, currency, created_at
+			FROM accounts
+			WHERE account_number = $1
+			FOR UPDATE
+		`, identifier).Scan(&accUUID, &acc.AccountNumber, &acc.BalanceMinor, &acc.Currency, &acc.CreatedAt)
+	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Account{}, fmt.Errorf("%w: %s", ErrAccountNotFound, identifier)

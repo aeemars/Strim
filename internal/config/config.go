@@ -60,3 +60,15 @@ func envOrDefault(key, fallback string) string {
 	}
 	return fallback
 }
+
+// SplitBrokers parses a comma-separated list of Kafka broker addresses.
+func SplitBrokers(value string) []string {
+	parts := strings.Split(value, ",")
+	brokers := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if broker := strings.TrimSpace(part); broker != "" {
+			brokers = append(brokers, broker)
+		}
+	}
+	return brokers
+}

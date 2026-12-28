@@ -32,18 +32,44 @@ CREATE OR REPLACE FUNCTION prevent_unbalanced_transaction()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
+DECLARE
+    entry_count INT;
+    debit_count INT;
+    credit_count INT;
+    debit_amount BIGINT;
+    credit_amount BIGINT;
+    currency_count INT;
 BEGIN
-    IF EXISTS (
-        SELECT 1
-        FROM ledger_entries entry
-        WHERE entry.transaction_id = NEW.transaction_id
-        GROUP BY entry.transaction_id
-        HAVING COUNT(*) > 2
-            OR COUNT(*) FILTER (WHERE entry.entry_type = 'DEBIT') > 1
-            OR COUNT(*) FILTER (WHERE entry.entry_type = 'CREDIT') > 1
-    ) THEN
+    SELECT
+        COUNT(*),
+        COUNT(*) FILTER (WHERE entry_type = 'DEBIT'),
+        COUNT(*) FILTER (WHERE entry_type = 'CREDIT'),
+        COALESCE(SUM(amount_minor) FILTER (WHERE entry_type = 'DEBIT'), 0),
+        COALESCE(SUM(amount_minor) FILTER (WHERE entry_type = 'CREDIT'), 0),
+        COUNT(DISTINCT currency)
+    INTO
+        entry_count,
+        debit_count,
+        credit_count,
+        debit_amount,
+        credit_amount,
+        currency_count
+    FROM ledger_entries
+    WHERE transaction_id = NEW.transaction_id;
+
+    IF entry_count > 2 OR debit_count > 1 OR credit_count > 1 THEN
         RAISE EXCEPTION 'transaction % has more than one debit or credit entry', NEW.transaction_id;
     END IF;
+
+    IF debit_count = 1 AND credit_count = 1 THEN
+        IF debit_amount <> credit_amount THEN
+            RAISE EXCEPTION 'transaction % is unbalanced: debit % <> credit %', NEW.transaction_id, debit_amount, credit_amount;
+        END IF;
+        IF currency_count > 1 THEN
+            RAISE EXCEPTION 'transaction % has mismatched currencies across ledger entries', NEW.transaction_id;
+        END IF;
+    END IF;
+
     RETURN NEW;
 END;
 $$;

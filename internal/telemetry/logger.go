@@ -83,8 +83,17 @@ func (h *RedactingHandler) Handle(ctx context.Context, record slog.Record) error
 		if fields.TraceID != "" {
 			newAttrs = append(newAttrs, slog.String("trace_id", fields.TraceID))
 		}
+		if fields.AccountID != "" {
+			newAttrs = append(newAttrs, slog.String("account_id", fields.AccountID))
+		}
 		if fields.TransactionID != "" {
 			newAttrs = append(newAttrs, slog.String("transaction_id", fields.TransactionID))
+		}
+		if fields.Partition >= 0 {
+			newAttrs = append(newAttrs, slog.Int("partition", fields.Partition))
+		}
+		if fields.Offset >= 0 {
+			newAttrs = append(newAttrs, slog.Int64("offset", fields.Offset))
 		}
 	}
 

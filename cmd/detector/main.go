@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -29,7 +28,7 @@ func main() {
 		slog.Error("load config", "error", err)
 		os.Exit(1)
 	}
-	brokers := splitBrokers(cfg.KafkaBrokers)
+	brokers := config.SplitBrokers(cfg.KafkaBrokers)
 	redisClient := redis.NewClient(&redis.Options{
 		Addr:         cfg.RedisAddr,
 		MaxRetries:   3,
@@ -89,15 +88,4 @@ func main() {
 		os.Exit(1)
 	}
 	slog.Info("Strim detector stopped")
-}
-
-func splitBrokers(value string) []string {
-	parts := strings.Split(value, ",")
-	brokers := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if broker := strings.TrimSpace(part); broker != "" {
-			brokers = append(brokers, broker)
-		}
-	}
-	return brokers
 }

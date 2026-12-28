@@ -49,22 +49,25 @@ local event_ns = tonumber(ARGV[2])
 local window_ns = tonumber(ARGV[3])
 local ttl_seconds = tonumber(ARGV[4])
 local previous = redis.call("GET", key)
-redis.call("SET", key, country .. "|" .. tostring(event_ns), "EX", ttl_seconds)
 if not previous then
+  redis.call("SET", key, country .. "|" .. tostring(event_ns), "EX", ttl_seconds)
   return 0
 end
 local separator = string.find(previous, "|", 1, true)
 if not separator then
+  redis.call("SET", key, country .. "|" .. tostring(event_ns), "EX", ttl_seconds)
   return 0
 end
 local previous_country = string.sub(previous, 1, separator - 1)
 local previous_ns = tonumber(string.sub(previous, separator + 1))
 if not previous_ns then
+  redis.call("SET", key, country .. "|" .. tostring(event_ns), "EX", ttl_seconds)
   return 0
 end
 if previous_ns > event_ns then
   return 0
 end
+redis.call("SET", key, country .. "|" .. tostring(event_ns), "EX", ttl_seconds)
 if previous_country ~= country and event_ns - previous_ns < window_ns then
   return 1
 end

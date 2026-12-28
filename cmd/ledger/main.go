@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -57,7 +56,7 @@ func main() {
 	slog.Info("connected to PostgreSQL", "database_url", maskURL(cfg.DatabaseURL))
 
 	processor := ledger.NewProcessor(dbPool)
-	brokers := splitBrokers(cfg.KafkaBrokers)
+	brokers := config.SplitBrokers(cfg.KafkaBrokers)
 
 	consumer, err := strimkafka.NewConsumer(
 		brokers,
@@ -81,17 +80,6 @@ func main() {
 		os.Exit(1)
 	}
 	slog.Info("Strim ledger service stopped")
-}
-
-func splitBrokers(value string) []string {
-	parts := strings.Split(value, ",")
-	brokers := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if broker := strings.TrimSpace(part); broker != "" {
-			brokers = append(brokers, broker)
-		}
-	}
-	return brokers
 }
 
 func maskURL(rawURL string) string {

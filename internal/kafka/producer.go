@@ -43,7 +43,7 @@ func NewProducer(brokers []string, topic string) (*Producer, error) {
 		Compression:            segmentio.Snappy,
 		WriteTimeout:           10 * time.Second,
 		ReadTimeout:            10 * time.Second,
-		AllowAutoTopicCreation: true,
+		AllowAutoTopicCreation: false,
 	}
 	return &Producer{Topic: topic, Publisher: writer}, nil
 }

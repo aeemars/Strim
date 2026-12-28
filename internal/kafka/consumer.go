@@ -9,6 +9,8 @@ import (
 	"time"
 
 	segmentio "github.com/segmentio/kafka-go"
+
+	"github.com/aeemars/Strim/internal/telemetry"
 )
 
 type Reader interface {
@@ -20,10 +22,13 @@ type Reader interface {
 type Processor func(context.Context, segmentio.Message) error
 
 type Consumer struct {
-	Reader    Reader
-	Processor Processor
-	DLQ       *DLQDispatcher
-	Timeout   time.Duration
+	Reader       Reader
+	Processor    Processor
+	DLQ          *DLQDispatcher
+	Timeout      time.Duration
+	MaxRetries   int
+	RetryBackoff time.Duration
+	IsRetryable  func(error) bool
 }
 
 func NewConsumer(brokers []string, groupID, topic string, processor Processor) (*Consumer, error) {
@@ -54,10 +59,12 @@ func NewConsumer(brokers []string, groupID, topic string, processor Processor) (
 		return nil, err
 	}
 	return &Consumer{
-		Reader:    reader,
-		Processor: processor,
-		DLQ:       dlq,
-		Timeout:   10 * time.Second,
+		Reader:       reader,
+		Processor:    processor,
+		DLQ:          dlq,
+		Timeout:      10 * time.Second,
+		MaxRetries:   3,
+		RetryBackoff: 100 * time.Millisecond,
 	}, nil
 }
 
@@ -81,9 +88,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 		if timeout <= 0 {
 			timeout = 10 * time.Second
 		}
-		processCtx, cancel := context.WithTimeout(ctx, timeout)
-		processErr := c.Processor(processCtx, message)
-		cancel()
+		processErr := c.processWithRetry(ctx, message, timeout)
 
 		if processErr == nil {
 			if err := c.Reader.CommitMessages(ctx, message); err != nil {
@@ -105,11 +110,48 @@ func (c *Consumer) Run(ctx context.Context) error {
 		if err := c.DLQ.Dispatch(ctx, message, processErr); err != nil {
 			return fmt.Errorf("dispatch message to DLQ: %w", err)
 		}
+		telemetry.DefaultMetrics.IncDLQ()
 		if err := c.Reader.CommitMessages(ctx, message); err != nil {
 			return fmt.Errorf("commit DLQ-diverted offset topic=%s partition=%d offset=%d: %w",
 				message.Topic, message.Partition, message.Offset, err)
 		}
 	}
+}
+
+func (c *Consumer) processWithRetry(ctx context.Context, message segmentio.Message, timeout time.Duration) error {
+	attempts := c.MaxRetries + 1
+	if attempts < 1 {
+		attempts = 1
+	}
+	backoff := c.RetryBackoff
+	if backoff <= 0 {
+		backoff = 100 * time.Millisecond
+	}
+
+	var err error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		processCtx, cancel := context.WithTimeout(ctx, timeout)
+		err = c.Processor(processCtx, message)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		if attempt == attempts {
+			return err
+		}
+		if c.IsRetryable != nil && !c.IsRetryable(err) {
+			return err
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		backoff *= 2
+	}
+	return err
 }
 
 func (c *Consumer) Close() error {

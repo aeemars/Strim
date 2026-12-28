@@ -42,6 +42,18 @@ func (t Transaction) Validate() error {
 }
 
 func (t Transaction) ValidateAt(now time.Time) error {
+	if err := t.ValidateFields(); err != nil {
+		return err
+	}
+	if t.Timestamp.Before(now.Add(-5*time.Minute)) || t.Timestamp.After(now.Add(5*time.Minute)) {
+		return errors.New("timestamp is outside the allowed five-minute clock-skew window")
+	}
+	return nil
+}
+
+// ValidateFields checks all domain invariants except the live clock-skew window.
+// Use this when settling already-ingested or replayed messages in the ledger.
+func (t Transaction) ValidateFields() error {
 	if _, err := uuid.Parse(t.ID); err != nil {
 		return fmt.Errorf("id must be a UUID: %w", err)
 	}
@@ -66,11 +78,11 @@ func (t Transaction) ValidateAt(now time.Time) error {
 	if _, ok := supportedCurrencies[t.Currency]; !ok {
 		return fmt.Errorf("unsupported currency %q", t.Currency)
 	}
+	if t.Timestamp.IsZero() {
+		return errors.New("timestamp must not be zero")
+	}
 	if t.Timestamp.Location() != time.UTC {
 		return errors.New("timestamp must use UTC")
-	}
-	if t.Timestamp.Before(now.Add(-5*time.Minute)) || t.Timestamp.After(now.Add(5*time.Minute)) {
-		return errors.New("timestamp is outside the allowed five-minute clock-skew window")
 	}
 	if len(t.LocationCountry) != 2 || t.LocationCountry != strings.ToUpper(t.LocationCountry) {
 		return errors.New("location_country must be a two-letter uppercase country code")
